@@ -23,6 +23,7 @@ export function Board() {
   const [settingsOpen, setSettingsOpen] = createSignal(false)
   const view = boardView
   const choose = setBoardView
+  const seen = createMemo<Partial<Record<string, true>>>((was) => ({ ...was, [view()]: true }), {})
   const [ms, setMs] = createSignal<MilestoneFilter>('all')
   const [ob, setOb] = createSignal<ObjectiveFilter>('all')
   const filtered = createMemo(() => {
@@ -119,13 +120,18 @@ export function Board() {
       <Show when={settingsOpen()}>
         <KanbanSettings onClose={() => setSettingsOpen(false)} />
       </Show>
-      <Show when={view() === 'roadmap'}>
-        <Roadmap tickets={board.tickets} query={query()} milestone={ms()} objective={ob()} />
+      {/* Each view mounted when first shown, then kept: back to it, its scroll and its state are there. */}
+      <Show when={seen().roadmap}>
+        <div class="kb-view" classList={{ off: view() !== 'roadmap' }}>
+          <Roadmap tickets={board.tickets} query={query()} milestone={ms()} objective={ob()} />
+        </div>
       </Show>
-      <Show when={view() === 'milestones'}>
-        <Milestones />
+      <Show when={seen().milestones}>
+        <div class="kb-view" classList={{ off: view() !== 'milestones' }}>
+          <Milestones />
+        </div>
       </Show>
-      <div class="kb-columns" hidden={view() !== 'board'}>
+      <div class="kb-columns" classList={{ off: view() !== 'board' }}>
         <For each={active}>
           {(s) => (
             <section class={`kb-col st-${s}`} data-status={s}>
