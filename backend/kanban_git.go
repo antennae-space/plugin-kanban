@@ -362,68 +362,74 @@ func (s *K) registerKanbanGit() {
 		if err != nil {
 			return nil, err
 		}
-		if a.Status != kb.Done && a.Status != kb.Abandoned {
-			return nil, i18n.New("unknown final status")
-		}
-		t, err := s.Kanban.Get(k.loc, a.ID)
-		if err != nil {
-			return nil, err
-		}
-		if !kb.CanMove(t.Status, a.Status, kb.ByUser) {
-			return nil, i18n.New("this ticket cannot move to this status")
-		}
-		// Before the worktree goes: the open test feedback keeps the ticket To test.
-		if a.Status == kb.Done && t.FeedbackOpen > 0 {
-			return nil, i18n.Errorf("%d test feedback(s) not handled yet", t.FeedbackOpen)
-		}
-		if t.Parent != 0 {
-			return s.finishChild(ctx, k, t, a.Status, a.Comment)
-		}
-		if open := kb.OpenChildren(t); len(open) > 0 {
-			if a.Status == kb.Done || !a.Lineage {
-				return nil, lineageOpen(t)
-			}
-			for _, id := range open {
-				if err := s.Kanban.Move(k.loc, id, kb.Abandoned, kb.ByUser, a.Comment); err != nil {
-					return nil, err
-				}
-				s.emitKanban(k.root.ID, id, nil)
-			}
-		}
-		wt := ""
-		if exists(k, t.Worktree) {
-			wt = t.Worktree
-		}
-		if a.Status == kb.Done && t.Branch != "" && k.git.IsRepo(ctx) {
-			base := firstOf(t.Base)
-			if base == "" {
-				base = k.git.DefaultBase(ctx)
-			}
-			// Already merged: keep the change frozen by the merge.
-			merged := t.Snapshot != nil && k.git.Merged(ctx, t.Branch, k.git.LocalBranch(ctx, base))
-			if d, err := k.git.Changes(ctx, wt, t.Branch, base); err == nil && !merged {
-				snap := &kb.Snapshot{Base: d.From, Head: d.Head, Files: d.Files, Patch: k.git.Patch(ctx, wt, t.Branch, d.From, 2<<20)}
-				_ = s.Kanban.SetGit(k.loc, t.ID, kb.GitState{Snapshot: snap})
-			}
-		}
-		if err := s.removeWorktree(ctx, k.rt, k.loc, k.root, k.git, t, wt); err != nil {
-			return nil, err
-		}
-		if a.DeleteBranch && t.Branch != "" {
-			if err := k.git.DeleteBranch(ctx, t.Branch); err != nil {
-				_ = s.Kanban.Event(k.loc, t.ID, kb.ByUser, "Branch not deleted: {error}", kb.Params{"error": err.Error()})
-			} else {
-				empty := ""
-				_ = s.Kanban.SetGit(k.loc, t.ID, kb.GitState{Branch: &empty})
-				_ = s.Kanban.Event(k.loc, t.ID, kb.ByUser, "Branch {branch} deleted", kb.Params{"branch": t.Branch})
-			}
-		}
-		if err := s.Kanban.Move(k.loc, t.ID, a.Status, kb.ByUser, a.Comment); err != nil {
-			return nil, err
-		}
-		s.emitKanban(k.root.ID, t.ID, nil)
-		return s.Kanban.Get(k.loc, t.ID)
+		return s.finishTicket(ctx, k, a.ID, a.Status, a.Comment, a.DeleteBranch, a.Lineage, kb.ByUser)
 	}))
+}
+
+// finishTicket closes (done) or abandons a ticket for an actor: the user (kanban.finish), or
+// Claude Code closing a merged ticket at the user's request (kanban_move).
+func (s *K) finishTicket(ctx context.Context, k gctx, id int64, status, comment string, deleteBranch, lineage bool, by string) (*kb.Ticket, error) {
+	if status != kb.Done && status != kb.Abandoned {
+		return nil, i18n.New("unknown final status")
+	}
+	t, err := s.Kanban.Get(k.loc, id)
+	if err != nil {
+		return nil, err
+	}
+	if !kb.CanMove(t.Status, status, by) {
+		return nil, i18n.New("this ticket cannot move to this status")
+	}
+	// Before the worktree goes: the open test feedback keeps the ticket To test.
+	if status == kb.Done && t.FeedbackOpen > 0 {
+		return nil, i18n.Errorf("%d test feedback(s) not handled yet", t.FeedbackOpen)
+	}
+	if t.Parent != 0 {
+		return s.finishChild(ctx, k, t, status, comment, by)
+	}
+	if open := kb.OpenChildren(t); len(open) > 0 {
+		if status == kb.Done || !lineage {
+			return nil, lineageOpen(t)
+		}
+		for _, id := range open {
+			if err := s.Kanban.Move(k.loc, id, kb.Abandoned, by, comment); err != nil {
+				return nil, err
+			}
+			s.emitKanban(k.root.ID, id, nil)
+		}
+	}
+	wt := ""
+	if k.exists(t.Worktree) {
+		wt = t.Worktree
+	}
+	if status == kb.Done && t.Branch != "" && k.git.IsRepo(ctx) {
+		base := firstOf(t.Base)
+		if base == "" {
+			base = k.git.DefaultBase(ctx)
+		}
+		// Already merged: keep the change frozen by the merge.
+		merged := t.Snapshot != nil && k.git.Merged(ctx, t.Branch, k.git.LocalBranch(ctx, base))
+		if d, err := k.git.Changes(ctx, wt, t.Branch, base); err == nil && !merged {
+			snap := &kb.Snapshot{Base: d.From, Head: d.Head, Files: d.Files, Patch: k.git.Patch(ctx, wt, t.Branch, d.From, 2<<20)}
+			_ = s.Kanban.SetGit(k.loc, t.ID, kb.GitState{Snapshot: snap})
+		}
+	}
+	if err := s.removeWorktree(ctx, k.rt, k.loc, k.root, k.git, t, wt); err != nil {
+		return nil, err
+	}
+	if deleteBranch && t.Branch != "" {
+		if err := k.git.DeleteBranch(ctx, t.Branch); err != nil {
+			_ = s.Kanban.Event(k.loc, t.ID, by, "Branch not deleted: {error}", kb.Params{"error": err.Error()})
+		} else {
+			empty := ""
+			_ = s.Kanban.SetGit(k.loc, t.ID, kb.GitState{Branch: &empty})
+			_ = s.Kanban.Event(k.loc, t.ID, by, "Branch {branch} deleted", kb.Params{"branch": t.Branch})
+		}
+	}
+	if err := s.Kanban.Move(k.loc, t.ID, status, by, comment); err != nil {
+		return nil, err
+	}
+	s.emitKanban(k.root.ID, t.ID, nil)
+	return s.Kanban.Get(k.loc, t.ID)
 }
 
 // removeWorktree removes the worktree of a ticket and the project opened on it.

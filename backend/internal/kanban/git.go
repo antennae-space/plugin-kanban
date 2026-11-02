@@ -345,6 +345,16 @@ func (g Git) Merged(ctx context.Context, branch, into string) bool {
 	return err == nil
 }
 
+// Integrated tells whether every commit of a branch is in another one, merged or applied
+// there under another hash (git cherry: same patch).
+func (g Git) Integrated(ctx context.Context, branch, into string) bool {
+	if g.Merged(ctx, branch, into) {
+		return true
+	}
+	out, err := g.git(ctx, g.Root, "cherry", into, branch)
+	return err == nil && !strings.Contains("\n"+out, "\n+")
+}
+
 // Merge merges the branch of a ticket into the local base branch, in the main folder.
 // A conflict leaves the merge in progress (no automatic abort).
 func (g Git) Merge(ctx context.Context, branch, into, message string, squash bool) (State, error) {

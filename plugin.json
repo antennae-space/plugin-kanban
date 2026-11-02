@@ -371,7 +371,7 @@
         ]
       },
       "kanban_move": {
-        "description": "Moves a ticket from In progress to To test (status to_test), with test_summary: how to test it. Other changes of status belong to the user.",
+        "description": "Moves a ticket from In progress to To test (status to_test), with test_summary: how to test it; or closes a ticket To test (status done) when the user asks, its branch merged into its base: its worktree is removed, its branch kept. Other changes of status belong to the user.",
         "properties": {
           "comment": {
             "description": "Comment for the history (optional)",
@@ -385,18 +385,18 @@
             "description": "New status (review is the old name of to_test)",
             "enum": [
               "to_test",
+              "done",
               "review"
             ],
             "type": "string"
           },
           "test_summary": {
-            "description": "What to test and how (steps, commands, expected results), in Markdown",
+            "description": "What to test and how (steps, commands, expected results), in Markdown; required for to_test",
             "type": "string"
           }
         },
         "required": [
-          "status",
-          "test_summary"
+          "status"
         ]
       },
       "kanban_objective": {

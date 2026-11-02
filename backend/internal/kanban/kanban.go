@@ -80,8 +80,9 @@ func CanMove(from, to, by string) bool {
 	if !IsAI(by) {
 		return from != to && contains(Statuses, to)
 	}
-	// Claude Code may also start the development of a ticket (kanban_start).
-	if by == ByClaude && from == Todo && to == InProgress {
+	// Claude Code may also start the development of a ticket (kanban_start), and close a
+	// tested one at the user's request (kanban_move, its branch merged).
+	if by == ByClaude && (from == Todo && to == InProgress || from == ToTest && to == Done) {
 		return true
 	}
 	return modelMoves[[2]string{from, to}]

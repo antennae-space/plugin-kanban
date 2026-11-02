@@ -441,19 +441,22 @@ func (s *K) mcpTools() []plugins.MCPTool {
 		},
 		{
 			Name:        "kanban_move",
-			Description: `Moves a ticket from In progress to To test (status to_test), with test_summary: how to test it. Other changes of status belong to the user.`,
+			Description: `Moves a ticket from In progress to To test (status to_test), with test_summary: how to test it; or closes a ticket To test (status done) when the user asks, its branch merged into its base: its worktree is removed, its branch kept. Other changes of status belong to the user.`,
 			Props: map[string]any{
 				"id":           TicketID,
-				"status":       plugins.Enum("New status (review is the old name of to_test)", kb.ToTest, "review"),
-				"test_summary": plugins.Str("What to test and how (steps, commands, expected results), in Markdown"),
+				"status":       plugins.Enum("New status (review is the old name of to_test)", kb.ToTest, kb.Done, "review"),
+				"test_summary": plugins.Str("What to test and how (steps, commands, expected results), in Markdown; required for to_test"),
 				"comment":      plugins.Str("Comment for the history (optional)"),
 			},
-			Required: []string{"status", "test_summary"},
+			Required: []string{"status"},
 			Run: TicketTool(s, func(ctx context.Context, sc Scope, id int64, a struct {
 				Status, Comment string
 				TestSummary     string `json:"test_summary"`
 			}) (string, error) {
 				a.Status = kb.NormStatus(a.Status)
+				if a.Status == kb.Done {
+					return s.closeMerged(ctx, sc, id, a.Comment)
+				}
 				if strings.TrimSpace(a.TestSummary) == "" {
 					return "", fmt.Errorf(`test_summary is required to move to "To test"`)
 				}
@@ -504,4 +507,33 @@ func (s *K) mcpTools() []plugins.MCPTool {
 			}),
 		},
 	}
+}
+
+// closeMerged closes a ticket To test for Claude Code, as Done of the IDE does, once its
+// branch is merged into its base: nothing of the change is lost with the worktree.
+func (s *K) closeMerged(ctx context.Context, sc Scope, id int64, comment string) (string, error) {
+	k, err := s.mcpGit(sc)
+	if err != nil {
+		return "", err
+	}
+	t, err := s.Kanban.Get(k.loc, id)
+	if err != nil {
+		return "", err
+	}
+	if t.Status != kb.ToTest {
+		return "", fmt.Errorf("only a ticket \"To test\" can be closed, #%d is %q", id, kb.StatusNames[t.Status])
+	}
+	if t.Branch != "" && k.git.IsRepo(ctx) {
+		base := firstOf(t.Base)
+		if base == "" {
+			base = k.git.DefaultBase(ctx)
+		}
+		if into := k.git.LocalBranch(ctx, base); !k.git.Integrated(ctx, t.Branch, into) {
+			return "", fmt.Errorf("the branch %s of #%d is not merged into %s: merge it first", t.Branch, id, into)
+		}
+	}
+	if _, err := s.finishTicket(ctx, k, id, kb.Done, comment, false, false, kb.ByClaude); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Ticket #%d closed (\"Done\"): its worktree removed, its branch %s kept.", id, t.Branch), nil
 }

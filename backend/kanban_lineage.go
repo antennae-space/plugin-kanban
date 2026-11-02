@@ -160,14 +160,14 @@ func (s *K) activeStep(loc kb.Location, id int64) int64 {
 
 // finishChild closes or abandons a child: its change is frozen from the commit it started
 // at, and the worktree and the branch stay to the lineage.
-func (s *K) finishChild(ctx context.Context, k gctx, t *kb.Ticket, status, comment string) (*kb.Ticket, error) {
+func (s *K) finishChild(ctx context.Context, k gctx, t *kb.Ticket, status, comment, by string) (*kb.Ticket, error) {
 	if status == kb.Done && k.exists(t.Worktree) && t.Base != "" {
 		if d, err := k.git.Changes(ctx, t.Worktree, t.Branch, t.Base); err == nil {
 			snap := &kb.Snapshot{Base: d.From, Head: d.Head, Files: d.Files, Patch: k.git.Patch(ctx, t.Worktree, t.Branch, d.From, 2<<20)}
 			_ = s.Kanban.SetGit(k.loc, t.ID, kb.GitState{Snapshot: snap})
 		}
 	}
-	if err := s.Kanban.Move(k.loc, t.ID, status, kb.ByUser, comment); err != nil {
+	if err := s.Kanban.Move(k.loc, t.ID, status, by, comment); err != nil {
 		return nil, err
 	}
 	s.emitKanban(k.root.ID, t.ID, nil)
