@@ -322,6 +322,10 @@ CREATE TABLE consolidation_sources (
   source_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
   PRIMARY KEY (ticket_id, source_id)
 );`,
+	// 11: the commit a merge made on the base branch (the rollback of a consolidation reverts
+	// it, #236) and the time of that rollback.
+	`ALTER TABLE tickets ADD COLUMN merge_commit TEXT NOT NULL DEFAULT '';
+ALTER TABLE tickets ADD COLUMN rolled_back INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func migrate(db *sql.DB) error {

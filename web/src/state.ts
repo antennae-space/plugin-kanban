@@ -51,6 +51,9 @@ export interface Summary {
   generationMs?: number
   /** ticket, or consolidation: its session moves the lessons of its sources into the instructions. */
   kind: 'ticket' | 'consolidation'
+  /** The commit its merge made on the base branch; when a rollback reverted it. */
+  mergeCommit?: string
+  rolledBack?: number
 }
 
 export type BlockerKind = 'parent' | 'previous' | 'depends' | 'abandoned'
@@ -363,6 +366,8 @@ export interface GitOpState {
   rebase: boolean
   merge: boolean
   squash: boolean
+  /** A git revert stopped by a conflict: the Drop of a commit, the rollback of a consolidation. */
+  revert?: boolean
   conflicts: string[]
 }
 export interface GitInfo {
@@ -379,6 +384,11 @@ export const openPR = (id: number) => request<Ticket>('kanban.pr', { id })
 export const rebaseTicket = (id: number) => request<GitInfo>('kanban.rebase', { id })
 export const continueGit = (id: number, where: 'worktree' | 'main') => request<GitInfo>('kanban.continue', { id, where })
 export const abortGit = (id: number, where: 'worktree' | 'main') => request<GitInfo>('kanban.abort', { id, where })
+/** A consolidation (docs/design/consolidation.md): the commits of its branch, one dropped (a
+ *  revert in its worktree), the rollback of its merge (a revert in the main folder). */
+export const branchCommits = (id: number) => request<{ hash: string; subject: string }[]>('kanban.commits', { id })
+export const dropCommit = (id: number, commit: string) => request<GitInfo>('kanban.drop', { id, commit })
+export const rollBack = (id: number) => request<GitInfo>('kanban.rollback', { id })
 
 /** The ticket whose worktree a ticket works in: its parent for a step of a lineage. */
 export const worktreeOwner = (tk: Summary) => (tk.parent ? tk.parent : tk.id)

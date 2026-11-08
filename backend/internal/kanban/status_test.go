@@ -23,6 +23,7 @@ func TestMigrateReviewToToTest(t *testing.T) {
 	}
 	// What the later versions added goes, as in a base of version 6.
 	if _, err := raw.Exec(`UPDATE tickets SET status = 'review';
+ALTER TABLE tickets DROP COLUMN merge_commit; ALTER TABLE tickets DROP COLUMN rolled_back;
 ALTER TABLE tickets DROP COLUMN kind; DROP TABLE consolidation_sources;
 ALTER TABLE tickets DROP COLUMN objective_id; DROP TABLE objective_notes; DROP TABLE objectives;
 ALTER TABLE tickets DROP COLUMN milestone_id;

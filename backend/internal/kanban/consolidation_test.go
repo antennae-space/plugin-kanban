@@ -79,6 +79,36 @@ func TestConsolidation(t *testing.T) {
 	if c, _ := m.Candidates(loc); len(c) != 0 {
 		t.Fatalf("candidates after the rejection: %+v", c)
 	}
+	// A merged consolidation, rolled back once.
+	merged, _ := m.CreateConsolidation(loc, []int64{ids[2]}, "2026-11-09", ByUser)
+	tk, _ = m.Get(loc, merged)
+	if CanRollBack(tk) == nil {
+		t.Fatal("a consolidation To do rolled back")
+	}
+	if err := m.Move(loc, merged, Done, ByUser, ""); err != nil {
+		t.Fatal(err)
+	}
+	if tk, _ = m.Get(loc, merged); CanRollBack(tk) == nil {
+		t.Fatal("a consolidation the IDE did not merge rolled back")
+	}
+	if err := m.SetMergeCommit(loc, merged, "0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	if tk, _ = m.Get(loc, merged); CanRollBack(tk) != nil || tk.MergeCommit != "0123456789abcdef" {
+		t.Fatalf("a merged consolidation: %v %+v", CanRollBack(tk), tk)
+	}
+	if past, _ := m.Consolidations(loc); past[0].State != ConsolidationMerged {
+		t.Fatalf("merged: %+v", past[0])
+	}
+	if err := m.RolledBack(loc, merged, "fedcba9876543210", ByUser); err != nil {
+		t.Fatal(err)
+	}
+	if tk, _ = m.Get(loc, merged); CanRollBack(tk) == nil || tk.RolledBack == 0 {
+		t.Fatal("rolled back twice")
+	}
+	if past, _ := m.Consolidations(loc); past[0].State != ConsolidationRolledBack {
+		t.Fatalf("rolled back: %+v", past[0])
+	}
 	if tk, _ := m.Get(loc, ids[0]); tk.Kind != KindTicket {
 		t.Fatalf("kind of a ticket: %q", tk.Kind)
 	}

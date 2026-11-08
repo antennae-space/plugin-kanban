@@ -296,12 +296,15 @@ type State struct {
 	Merge  bool `json:"merge"`
 	// Squash: a merge --squash stopped by a conflict (no MERGE_HEAD, a SQUASH_MSG and
 	// changes in the index).
-	Squash    bool     `json:"squash"`
+	Squash bool `json:"squash"`
+	// Revert: a git revert stopped by a conflict (REVERT_HEAD): the Drop of a commit in a
+	// worktree, the rollback of a consolidation in the main folder.
+	Revert    bool     `json:"revert"`
 	Conflicts []string `json:"conflicts"`
 }
 
 // Busy tells whether a rebase or a merge waits in the folder.
-func (s State) Busy() bool { return s.Rebase || s.Merge || s.Squash }
+func (s State) Busy() bool { return s.Rebase || s.Merge || s.Squash || s.Revert }
 
 func (g Git) State(ctx context.Context, dir string) State {
 	st := State{Conflicts: []string{}}
@@ -317,6 +320,9 @@ func (g Git) State(ctx context.Context, dir string) State {
 	if _, err := g.git(ctx, dir, "rev-parse", "-q", "--verify", "MERGE_HEAD"); err == nil {
 		st.Merge = true
 	}
+	if _, err := g.git(ctx, dir, "rev-parse", "-q", "--verify", "REVERT_HEAD"); err == nil {
+		st.Revert = true
+	}
 	if out, err := g.git(ctx, dir, "diff", "--name-only", "--diff-filter=U", "-z"); err == nil {
 		for _, p := range strings.Split(out, "\x00") {
 			if p != "" {
@@ -326,7 +332,7 @@ func (g Git) State(ctx context.Context, dir string) State {
 	}
 	// A merge --squash stopped by a conflict: its SQUASH_MSG and changes in the index (over
 	// SSH, conflicts without MERGE_HEAD).
-	if !st.Merge && !st.Rebase {
+	if !st.Merge && !st.Rebase && !st.Revert {
 		if squash, known := g.gitPathExists(ctx, dir, "SQUASH_MSG"); known {
 			if squash {
 				_, staged := g.git(ctx, dir, "diff", "--cached", "--quiet")
@@ -407,6 +413,8 @@ func (g Git) Continue(ctx context.Context, dir string) (State, error) {
 	case st.Rebase:
 		// Ticket commits start with "#<n>": "#" must not be the comment character.
 		_, err = g.git(ctx, dir, "-c", "core.editor=true", "-c", "core.commentChar=auto", "rebase", "--continue")
+	case st.Revert:
+		_, err = g.git(ctx, dir, "-c", "core.editor=true", "-c", "core.commentChar=auto", "revert", "--continue")
 	case st.Merge, st.Squash:
 		_, err = g.git(ctx, dir, "-c", "core.commentChar=auto", "commit", "--no-edit")
 	default:
@@ -425,6 +433,8 @@ func (g Git) Abort(ctx context.Context, dir string) error {
 	switch {
 	case st.Rebase:
 		_, err = g.git(ctx, dir, "rebase", "--abort")
+	case st.Revert:
+		_, err = g.git(ctx, dir, "revert", "--abort")
 	case st.Merge:
 		_, err = g.git(ctx, dir, "merge", "--abort")
 	case st.Squash:
@@ -454,3 +464,79 @@ func (g Git) Abort(ctx context.Context, dir string) error {
 
 // removeFile removes a file of the repository (a SQUASH_MSG), quietly.
 var removeFile = func(path string) { _ = os.Remove(path) }
+
+// Commit is a commit of the branch of a ticket.
+type Commit struct {
+	Hash    string `json:"hash"`
+	Subject string `json:"subject"`
+}
+
+// Commits lists the commits of the worktree of a ticket that its base does not have, the
+// newest first.
+func (g Git) Commits(ctx context.Context, worktree, base string) ([]Commit, error) {
+	out, err := g.git(ctx, worktree, "log", "--format=%H%x00%s", base+"..HEAD")
+	if err != nil {
+		return nil, err
+	}
+	list := []Commit{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if h, subj, ok := strings.Cut(line, "\x00"); ok {
+			list = append(list, Commit{Hash: h, Subject: subj})
+		}
+	}
+	return list, nil
+}
+
+// Drop reverts one commit of the branch of a ticket in its worktree (git revert, so the
+// branch keeps the trace): the rejection of one lesson of a consolidation. A conflict leaves
+// the revert in progress.
+func (g Git) Drop(ctx context.Context, worktree, base, commit string) (State, error) {
+	if st := g.State(ctx, worktree); st.Busy() {
+		return st, i18n.New("a rebase, a merge or a revert is already in progress in the worktree")
+	}
+	if _, err := g.git(ctx, worktree, "merge-base", "--is-ancestor", commit, "HEAD"); err != nil {
+		return State{}, i18n.New("this commit is not on the branch of the ticket")
+	}
+	if _, err := g.git(ctx, worktree, "merge-base", "--is-ancestor", commit, base); err == nil {
+		return State{}, i18n.New("this commit is already in the base")
+	}
+	return g.revert(ctx, worktree, commit)
+}
+
+// Revert reverts a commit of the local base branch in the main folder: the rollback of a
+// merged consolidation. A merge commit is reverted against its first parent. Never forced:
+// git refuses when uncommitted changes touch the same files, and a conflict leaves the revert
+// in progress.
+func (g Git) Revert(ctx context.Context, into, commit string) (State, error) {
+	cur, _ := g.git(ctx, g.Root, "branch", "--show-current")
+	if cur = strings.TrimSpace(cur); cur != into {
+		return State{}, i18n.Errorf("the main folder is on the branch “%s”: switch to “%s” to roll back", cur, into)
+	}
+	if st := g.State(ctx, g.Root); st.Busy() {
+		return st, i18n.New("a merge, a rebase or a revert is already in progress in the main folder")
+	}
+	if _, err := g.git(ctx, g.Root, "merge-base", "--is-ancestor", commit, into); err != nil {
+		return State{}, i18n.Errorf("the commit %s is not on “%s”", short(commit), into)
+	}
+	return g.revert(ctx, g.Root, commit)
+}
+
+func (g Git) revert(ctx context.Context, dir, commit string) (State, error) {
+	args := []string{"-c", "core.editor=true", "revert", "--no-edit"}
+	if parents, err := g.git(ctx, dir, "rev-list", "--parents", "-n", "1", commit); err == nil && len(strings.Fields(parents)) > 2 {
+		args = append(args, "-m", "1")
+	}
+	_, err := g.git(ctx, dir, append(args, commit)...)
+	st := g.State(ctx, dir)
+	if err != nil && len(st.Conflicts) == 0 {
+		return st, err
+	}
+	return st, nil
+}
+
+func short(hash string) string {
+	if len(hash) > 7 {
+		return hash[:7]
+	}
+	return hash
+}
