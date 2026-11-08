@@ -193,6 +193,11 @@ export function Card(props: { tk: Summary; compact?: boolean; closed?: boolean }
             <Icon name="history" size={10} /> {t('Consolidation')}
           </span>
         </Show>
+        <Show when={tk().rolledBack}>
+          <span class="kb-badge blocked" title={t('Its merge was reverted')} data-testid="card-rolled-back">
+            {t('Rolled back')}
+          </span>
+        </Show>
         <Show when={tk().parent}>
           <span class="kb-badge" title={t('Step of #{id}', { id: tk().parent! })} data-testid="card-parent">
             ↳ #{tk().parent}

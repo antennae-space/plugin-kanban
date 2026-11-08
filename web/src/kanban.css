@@ -156,6 +156,8 @@ input.tk-title { padding: 2px 6px; }
 .kb-consolidate .tk-row { gap: 6px; }
 .kb-consolidate h4 { margin: 8px 0 2px; font-size: 12px; }
 .kb-cons-state { font-size: 12px; color: var(--fg-muted); }
+.tk-lessons { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; }
+.tk-lessons .tk-row { gap: 6px; }
 .kb-cons-state.s-merged { color: var(--ok, var(--accent)); }
 .kb-cons-state.s-rolled_back, .kb-cons-state.s-rejected { color: var(--warn); }
 .tk-lineage { display: flex; flex-direction: column; gap: 6px; }

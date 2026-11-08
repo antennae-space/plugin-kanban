@@ -2,8 +2,8 @@
 // state (branch, worktree, changes against the base).
 import { createResource, createSignal, For, Show } from 'solid-js'
 import {
-  abortGit, continueGit, filePatch, finishTicket, gitInfo, inWorktreeOf, mergeTicket, moveTicket, openPR, rebaseTicket, roleLabels, ticketDiff, ticketVersion, unlinkChat, updateTicket,
-  statusLabels, statusOrder, validateStep, workTime, worktreeProject, type ChatRole, type Complexity, type Diff, type GitInfo, type GitOpState, type Status, type Ticket,
+  abortGit, branchCommits, continueGit, dropCommit, filePatch, finishTicket, gitInfo, inWorktreeOf, mergeTicket, moveTicket, openPR, rebaseTicket, roleLabels, rollBack, ticketDiff, ticketVersion, unlinkChat, updateTicket,
+  statusLabels, statusOrder, validateStep, workTime, worktreeProject, type ChatRole, type Complexity, type Diff, type GitInfo, type GitOpState, type Status, type Summary, type Ticket,
 } from './state'
 import { openTicketChat, openWorktree, startDevelopment, startTicketChat, startWorkSession } from './sessions'
 import { devAgent, openAgentSession } from './agentSession'
@@ -187,7 +187,10 @@ export function ticketActions(tk: Ticket, ctx: Ctx): ActionButton[] {
         { label: t('Develop with Claude Code'), run: () => dev.claude(recommended(dev)), more: true },
       ]
     case 'done':
-      return [{ label: t('Reopen (→ To test)'), run: () => void ctx.move('to_test'), testid: 'ticket-reopen' }]
+      return [
+        { label: t('Reopen (→ To test)'), run: () => void ctx.move('to_test'), testid: 'ticket-reopen' },
+        ...(canRollBack(tk) ? [{ label: t('Roll back'), run: () => void rollBackConsolidation(tk), more: true, danger: true, testid: 'ticket-rollback-more' }] : []),
+      ]
     case 'abandoned':
       return [{ label: t('Reopen'), run: () => void ctx.move('new'), testid: 'ticket-reopen' }]
   }
@@ -394,6 +397,9 @@ export function TicketGit(props: { tk: Ticket; apply: Apply; folded?: boolean })
               </>
             )}
           </Show>
+          <Show when={tk().kind === 'consolidation' && tk().worktree && diff()?.d?.source !== 'snapshot'}>
+            <Lessons tk={tk()} tick={tick()} onDone={() => setTick((n) => n + 1)} />
+          </Show>
           <Show when={tk().branch && !tk().parent}>
             <GitOps tk={tk()} tick={tick()} behind={diff()?.d?.behind ?? 0} onDone={() => setTick((n) => n + 1)} />
           </Show>
@@ -405,6 +411,55 @@ export function TicketGit(props: { tk: Ticket; apply: Apply; folded?: boolean })
         </div>
       </Section>
     </>
+  )
+}
+
+/** A consolidation may be rolled back: merged by the IDE, Done, not rolled back yet. */
+export const canRollBack = (tk: Summary) => tk.kind === 'consolidation' && tk.status === 'done' && !!tk.mergeCommit && !tk.rolledBack
+
+/** Rolls back a merged consolidation once confirmed (run: how the caller runs the request). */
+export async function rollBackConsolidation(tk: Summary, run: (f: () => Promise<GitInfo>) => Promise<void> = async (f) => void (await f().catch(errorToast))) {
+  if (!(await ask(t('Roll back consolidation #{id}? Its merge commit is reverted on the base branch, in the main folder.', { id: tk.id }), true))) return
+  await run(() => rollBack(tk.id))
+}
+
+/** The commits of a consolidation, one lesson each: Drop reverts one in the worktree. */
+function Lessons(props: { tk: Ticket; tick: number; onDone: () => void }) {
+  const [list] = createResource(
+    () => ({ id: props.tk.id, v: ticketVersion(props.tk.id), k: props.tick }),
+    ({ id }) => branchCommits(id).catch(() => []),
+  )
+  const drop = async (c: { hash: string; subject: string }) => {
+    if (!(await ask(t('Drop the commit “{subject}”? A revert commit undoes it on the branch.', { subject: c.subject })))) return
+    try {
+      await dropCommit(props.tk.id, c.hash)
+      props.onDone()
+    } catch (e) {
+      errorToast(e)
+    }
+  }
+  return (
+    <Show when={list()?.length}>
+      <div class="tk-lessons" data-testid="ticket-lessons">
+        <span class="muted small">{t('Commits of the consolidation, one lesson each:')}</span>
+        <For each={list()}>
+          {(c) => (
+            <div class="tk-row small" data-testid="ticket-lesson">
+              <span class="mono muted">{c.hash.slice(0, 7)}</span>
+              <span class="ellipsis" title={c.subject}>
+                {c.subject}
+              </span>
+              <span class="grow" />
+              <Show when={!/^Revert "/.test(c.subject)}>
+                <button class="btn small" onClick={() => void drop(c)} data-testid="ticket-lesson-drop">
+                  {t('Drop')}
+                </button>
+              </Show>
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
   )
 }
 
@@ -499,7 +554,7 @@ function GitOps(props: { tk: Ticket; tick: number; behind: number; onDone: () =>
     if (d?.dirty && !(await ask(t('The worktree has uncommitted changes: they will not be merged. Continue?')))) return
     await run('merge', () => mergeTicket(tk().id, squash()))
   }
-  const busyState = (s?: GitOpState) => !!s && (s.rebase || s.merge || s.squash)
+  const busyState = (s?: GitOpState) => !!s && (s.rebase || s.merge || s.squash || !!s.revert)
   const openChildren = () => (tk().children ?? []).filter((c) => c.status !== 'done' && c.status !== 'abandoned').map((c) => `#${c.id}`)
   return (
     <Show when={info()}>
@@ -515,9 +570,21 @@ function GitOps(props: { tk: Ticket; tick: number; behind: number; onDone: () =>
             <Show
               when={!i().merged}
               fallback={
-                <span class="badge ok" data-testid="ticket-merged">
-                  <Icon name="check" size={11} /> {t('merged into {branch}', { branch: i().into })}
-                </span>
+                <>
+                  <span class="badge ok" data-testid="ticket-merged">
+                    <Icon name="check" size={11} /> {t('merged into {branch}', { branch: i().into })}
+                  </span>
+                  <Show when={tk().rolledBack}>
+                    <span class="badge warn" data-testid="ticket-rolled-back">
+                      {t('rolled back')}
+                    </span>
+                  </Show>
+                  <Show when={canRollBack(tk()) && !busyState(i().main)}>
+                    <button class="btn small" disabled={!!busy()} onClick={() => void rollBackConsolidation(tk(), (f) => run('rollback', f))} data-testid="ticket-rollback">
+                      <Icon name="history" size={12} /> {t('Roll back')}
+                    </button>
+                  </Show>
+                </>
               }
             >
               <select class="small" value={squash() ? 'squash' : 'merge'} onChange={(e) => setSquash(e.currentTarget.value === 'squash')} title={t('Merge mode')}>
@@ -610,7 +677,16 @@ function Conflicts(props: {
   busy: string
   run: (label: string, f: () => Promise<GitInfo>) => Promise<void>
 }) {
-  const what = () => (props.where === 'worktree' ? t('Rebase in progress in the worktree') : props.state.squash ? t('Merge (squash) in progress in the main folder') : t('Merge in progress in the main folder'))
+  const what = () =>
+    props.state.revert
+      ? props.where === 'worktree'
+        ? t('Drop of a commit in progress in the worktree')
+        : t('Rollback in progress in the main folder')
+      : props.where === 'worktree'
+        ? t('Rebase in progress in the worktree')
+        : props.state.squash
+          ? t('Merge (squash) in progress in the main folder')
+          : t('Merge in progress in the main folder')
   const here = () => (props.where === 'worktree' ? inWorktreeOf(props.tk) : !project()?.parent)
   const resolve = () => (props.where === 'worktree' ? startWorkSession(props.tk, 'resolve') : startTicketChat(props.tk, 'resolve'))
   return (
@@ -638,7 +714,7 @@ function Conflicts(props: {
           {t('Continue')}
         </button>
         <button class="btn small" disabled={!!props.busy} onClick={() => void props.run('abort', () => abortGit(props.tk.id, props.where))} data-testid="ticket-abort">
-          {props.where === 'worktree' ? t('Abort the rebase') : t('Abort the merge')}
+          {props.state.revert ? t('Abort the revert') : props.where === 'worktree' ? t('Abort the rebase') : t('Abort the merge')}
         </button>
         <Show when={props.state.conflicts.length}>
           <button class="btn small" onClick={() => void resolve()} data-testid="ticket-resolve">

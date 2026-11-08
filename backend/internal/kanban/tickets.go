@@ -116,8 +116,12 @@ type Summary struct {
 	StepDone  bool  `json:"stepDone,omitempty"`
 	// Kind: ticket, or consolidation (#235: its session moves the lessons of its sources
 	// into the instructions of the project).
-	Kind      string  `json:"kind"`
-	DependsOn []int64 `json:"dependsOn"`
+	Kind string `json:"kind"`
+	// MergeCommit: the commit its merge made on the base branch; RolledBack: when that
+	// commit was reverted (a consolidation, #236), 0 if not.
+	MergeCommit string  `json:"mergeCommit,omitempty"`
+	RolledBack  int64   `json:"rolledBack,omitempty"`
+	DependsOn   []int64 `json:"dependsOn"`
 	// Blockers keep a ticket from starting (filled by the server for the tickets that may
 	// start: it needs git).
 	Blockers []Blocker `json:"blockers,omitempty"`
@@ -161,12 +165,12 @@ const summaryCols = `t.id, t.title, t.priority, t.status, t.branch, t.worktree, 
   (SELECT COUNT(*) FROM goals g WHERE g.ticket_id = t.id),
   (SELECT COUNT(*) FROM chats c WHERE c.ticket_id = t.id),
   (SELECT COUNT(*) FROM feedback f WHERE f.ticket_id = t.id AND f.done = 0),
-  t.parent_id, t.pos, t.step_done, t.size, t.complexity, t.milestone_id, t.objective_id, t.kind`
+  t.parent_id, t.pos, t.step_done, t.size, t.complexity, t.milestone_id, t.objective_id, t.kind, t.merge_commit, t.rolled_back`
 
 func scanSummary(row interface{ Scan(...any) error }, s *Summary) error {
 	s.DependsOn = []int64{}
 	return row.Scan(&s.ID, &s.Title, &s.Priority, &s.Status, &s.Branch, &s.Worktree, &s.Created, &s.Updated, &s.Closed, &s.GoalsDone, &s.Goals, &s.Chats, &s.FeedbackOpen,
-		&s.Parent, &s.Pos, &s.StepDone, &s.Size, &s.Complexity, &s.Milestone, &s.Objective, &s.Kind)
+		&s.Parent, &s.Pos, &s.StepDone, &s.Size, &s.Complexity, &s.Milestone, &s.Objective, &s.Kind, &s.MergeCommit, &s.RolledBack)
 }
 
 // summaries reads tickets with their dependencies (where: an SQL condition on t).
@@ -281,7 +285,7 @@ func get(db *sql.DB, id int64) (*Ticket, error) {
 	var snap string
 	row := db.QueryRow(`SELECT `+summaryCols+`, t.description, t.plan, t.test_summary, t.pr, t.base, t.setup, t.setup_log, t.snapshot FROM tickets t WHERE t.id = ?`, id)
 	err := row.Scan(&t.ID, &t.Title, &t.Priority, &t.Status, &t.Branch, &t.Worktree, &t.Created, &t.Updated, &t.Closed, &t.GoalsDone, &t.Goals, &t.Chats, &t.FeedbackOpen,
-		&t.Parent, &t.Pos, &t.StepDone, &t.Size, &t.Complexity, &t.Milestone, &t.Objective, &t.Kind,
+		&t.Parent, &t.Pos, &t.StepDone, &t.Size, &t.Complexity, &t.Milestone, &t.Objective, &t.Kind, &t.MergeCommit, &t.RolledBack,
 		&t.Description, &t.Plan, &t.TestSummary, &t.PR, &t.Base, &t.Setup, &t.SetupLog, &snap)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

@@ -17,9 +17,10 @@ const (
 
 // States of a consolidation, from its status (and its rollback, #236).
 const (
-	ConsolidationProposed = "proposed"
-	ConsolidationMerged   = "merged"
-	ConsolidationRejected = "rejected"
+	ConsolidationProposed   = "proposed"
+	ConsolidationMerged     = "merged"
+	ConsolidationRejected   = "rejected"
+	ConsolidationRolledBack = "rolled_back"
 )
 
 // Consolidation is a past consolidation, as the dialog of Consolidate lists it.
@@ -118,6 +119,9 @@ func (m *Manager) Consolidations(loc Location) ([]Consolidation, error) {
 }
 
 func consolidationState(s Summary) string {
+	if s.RolledBack != 0 {
+		return ConsolidationRolledBack
+	}
 	switch s.Status {
 	case Done:
 		return ConsolidationMerged
@@ -170,4 +174,39 @@ func (m *Manager) CreateConsolidation(loc Location, sources []int64, date, by st
 		return event(tx, id, by, "Consolidation created with {n} ticket(s)", Params{"n": len(seen)}, now)
 	})
 	return id, err
+}
+
+// SetMergeCommit records the commit the merge of a ticket made on its base branch.
+func (m *Manager) SetMergeCommit(loc Location, id int64, commit string) error {
+	return m.tx(loc, id, func(tx *sql.Tx, now int64) error {
+		_, err := tx.Exec(`UPDATE tickets SET merge_commit = ? WHERE id = ?`, commit, id)
+		return err
+	})
+}
+
+// RolledBack records the rollback of a merged consolidation: revert, the commit that
+// reverted its merge.
+func (m *Manager) RolledBack(loc Location, id int64, revert, by string) error {
+	return m.tx(loc, id, func(tx *sql.Tx, now int64) error {
+		if _, err := tx.Exec(`UPDATE tickets SET rolled_back = ? WHERE id = ?`, now, id); err != nil {
+			return err
+		}
+		return event(tx, id, by, "Rolled back: its merge reverted by {commit}", Params{"commit": short(revert)}, now)
+	})
+}
+
+// CanRollBack tells why a ticket cannot be rolled back ("" when it can): a consolidation,
+// Done, merged by the IDE, not rolled back yet.
+func CanRollBack(t *Ticket) error {
+	switch {
+	case t.Kind != KindConsolidation:
+		return i18n.New("only a consolidation can be rolled back")
+	case t.RolledBack != 0:
+		return i18n.New("this consolidation is already rolled back")
+	case t.Status != Done:
+		return i18n.New("only a merged consolidation, Done, can be rolled back")
+	case t.MergeCommit == "":
+		return i18n.New("the IDE did not merge this consolidation: revert its commit by hand")
+	}
+	return nil
 }

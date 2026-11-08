@@ -232,6 +232,12 @@ func (s *K) registerKanbanGit() {
 		if snap != nil && len(st.Conflicts) == 0 {
 			_ = s.Kanban.SetGit(k.loc, t.ID, kb.GitState{Snapshot: snap})
 		}
+		// The commit of the merge, which a rollback reverts (#236).
+		if len(st.Conflicts) == 0 {
+			if head, err := k.git.Head(ctx, k.root.Path); err == nil {
+				_ = s.Kanban.SetMergeCommit(k.loc, t.ID, head)
+			}
+		}
 		how := "merge --no-ff"
 		if a.Squash {
 			how = "squash"
@@ -327,8 +333,12 @@ func (s *K) registerKanbanGit() {
 			if err != nil {
 				return nil, err
 			}
+			before := k.git.State(ctx, dir)
 			what := "Rebase"
-			if a.Where == "main" {
+			switch {
+			case before.Revert:
+				what = "Revert"
+			case a.Where == "main":
 				what = "Merge"
 			}
 			if op == "abort" {
@@ -345,11 +355,94 @@ func (s *K) registerKanbanGit() {
 			if len(st.Conflicts) > 0 {
 				done(c, k, t, what+": new conflicts ({n} file(s))", kb.Params{"n": len(st.Conflicts)})
 			} else if !st.Busy() {
+				// The merge of the ticket, or the rollback of a consolidation, is committed.
+				if head, err := k.git.Head(ctx, dir); err == nil && a.Where == "main" {
+					switch {
+					case before.Revert && kb.CanRollBack(t) == nil:
+						_ = s.Kanban.RolledBack(k.loc, t.ID, head, kb.ByUser)
+					case before.Merge || before.Squash:
+						_ = s.Kanban.SetMergeCommit(k.loc, t.ID, head)
+					}
+				}
 				done(c, k, t, what+" finished", nil)
 			}
 			return info(ctx, k, t), nil
 		}))
 	}
+
+	// A consolidation (#236): the commits of its branch, each one dropped alone (a revert in
+	// its worktree), and its rollback once merged (a revert of its merge in the main folder).
+	type commitArg struct {
+		ID     int64  `json:"id"`
+		Commit string `json:"commit"`
+	}
+	worktreeOf := func(ctx context.Context, k gctx, p json.RawMessage) (*kb.Ticket, commitArg, string, error) {
+		a, err := bind[commitArg](p)
+		if err != nil {
+			return nil, a, "", err
+		}
+		t, err := s.Kanban.Get(k.loc, a.ID)
+		if err != nil {
+			return nil, a, "", err
+		}
+		if !exists(k, t.Worktree) {
+			return nil, a, "", i18n.New("this ticket has no worktree")
+		}
+		return t, a, info(ctx, k, t).Into, nil
+	}
+	s.handle("kanban.commits", h(func(ctx context.Context, c *client, k gctx, p json.RawMessage) (any, error) {
+		t, _, into, err := worktreeOf(ctx, k, p)
+		if err != nil {
+			return nil, err
+		}
+		return k.git.Commits(ctx, t.Worktree, into)
+	}))
+	s.handle("kanban.drop", h(func(ctx context.Context, c *client, k gctx, p json.RawMessage) (any, error) {
+		t, a, into, err := worktreeOf(ctx, k, p)
+		if err != nil {
+			return nil, err
+		}
+		if t.Kind != kb.KindConsolidation {
+			return nil, i18n.New("only a commit of a consolidation can be dropped")
+		}
+		st, err := k.git.Drop(ctx, t.Worktree, into, a.Commit)
+		if err != nil {
+			return nil, err
+		}
+		if len(st.Conflicts) > 0 {
+			done(c, k, t, "Drop of {commit} stopped: {n} file(s) in conflict", kb.Params{"commit": a.Commit[:min(7, len(a.Commit))], "n": len(st.Conflicts)})
+		} else {
+			done(c, k, t, "Commit {commit} dropped", kb.Params{"commit": a.Commit[:min(7, len(a.Commit))]})
+		}
+		return info(ctx, k, t), nil
+	}))
+	s.handle("kanban.rollback", h(func(ctx context.Context, c *client, k gctx, p json.RawMessage) (any, error) {
+		t, err := ticketOf(k, p)
+		if err != nil {
+			return nil, err
+		}
+		if err := kb.CanRollBack(t); err != nil {
+			return nil, err
+		}
+		gi := info(ctx, k, t)
+		st, err := k.git.Revert(ctx, gi.Into, t.MergeCommit)
+		if err != nil {
+			return nil, err
+		}
+		if len(st.Conflicts) > 0 {
+			done(c, k, t, "Rollback stopped: {n} file(s) in conflict", kb.Params{"n": len(st.Conflicts)})
+			return info(ctx, k, t), nil
+		}
+		head, err := k.git.Head(ctx, k.root.Path)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.Kanban.RolledBack(k.loc, t.ID, head, kb.ByUser); err != nil {
+			return nil, err
+		}
+		s.emitKanban(k.root.ID, t.ID, nil)
+		return info(ctx, k, t), nil
+	}))
 
 	// kanban.finish closes (done) or abandons a ticket: the change is frozen in the ticket,
 	// the worktree and its project are removed; the branch is kept unless asked.

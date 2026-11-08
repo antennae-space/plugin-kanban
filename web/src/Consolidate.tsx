@@ -6,6 +6,7 @@ import { createMemo, createResource, createSignal, For, Show } from 'solid-js'
 import { getTicket, openTicket, statusLabels, type Summary, type Ticket } from './state'
 import { startDevelopment, startWorkSession } from './sessions'
 import { runClaude } from './claude'
+import { canRollBack, rollBackConsolidation } from './actions'
 import { tierOf } from './route'
 import { errorToast, fmtDate, Modal, request, t } from './plugin'
 
@@ -29,7 +30,7 @@ const createConsolidation = (sources: number[]) => request<Ticket>('kanban.conso
 const roughly = (n: number) => (n < 1000 ? String(n) : n < 1e6 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(1)}M`)
 
 export function Consolidate(props: { onClose: () => void }) {
-  const [data] = createResource(candidates)
+  const [data, { refetch }] = createResource(candidates)
   // Tickets added by hand, and those unchecked.
   const [added, setAdded] = createSignal<Candidate[]>([])
   const [unchecked, setUnchecked] = createSignal<Set<number>>(new Set())
@@ -153,6 +154,18 @@ export function Consolidate(props: { onClose: () => void }) {
                 <span class={`kb-cons-state s-${c.state}`} data-testid="consolidate-past-state">
                   {t(stateNames[c.state])}
                 </span>
+                <Show when={canRollBack(c)}>
+                  <button
+                    class="btn small"
+                    onClick={async () => {
+                      await rollBackConsolidation(c)
+                      refetch()
+                    }}
+                    data-testid="consolidate-rollback"
+                  >
+                    {t('Roll back')}
+                  </button>
+                </Show>
               </div>
             )}
           </For>
