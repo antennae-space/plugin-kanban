@@ -41,6 +41,12 @@ func Markdown(t *Ticket) string {
 	if lines := lineageLines(t); len(lines) > 0 {
 		b.WriteString("\n\n## Lineage\n" + strings.Join(lines, "\n"))
 	}
+	if t.Kind == KindConsolidation {
+		b.WriteString("\n\n## Sources (the tickets this consolidation reads: kanban_get and kanban_conversation of each)\n")
+		for _, src := range t.Sources {
+			fmt.Fprintf(&b, "- #%d · %s · %s\n", src.ID, src.Title, StatusNames[src.Status])
+		}
+	}
 	if t.Milestone != 0 {
 		fmt.Fprintf(&b, "\n\n## Milestone\nMilestone %d · %s (kanban_milestone action get: its spec and user stories).", t.Milestone, t.MilestoneTitle)
 	}

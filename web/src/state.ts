@@ -13,7 +13,7 @@ export type Priority = 'low' | 'normal' | 'high' | 'critical'
 export type Size = 's' | 'm' | 'l' | 'xl'
 /** How hard a ticket or a feedback is: it picks the model and the effort of its sessions. */
 export type Complexity = 'low' | 'medium' | 'high'
-export type ChatRole = 'briefing' | 'plan' | 'dev' | 'correction' | 'resolve'
+export type ChatRole = 'briefing' | 'plan' | 'dev' | 'correction' | 'resolve' | 'consolidation'
 export type FeedbackKind = 'info' | 'bug' | 'feature'
 
 export interface Summary {
@@ -49,6 +49,8 @@ export interface Summary {
   // Board: the goals of the card. Time of the answers of its conversations (sub-agents included).
   goalTitles?: { text: string; done: boolean }[]
   generationMs?: number
+  /** ticket, or consolidation: its session moves the lessons of its sources into the instructions. */
+  kind: 'ticket' | 'consolidation'
 }
 
 export type BlockerKind = 'parent' | 'previous' | 'depends' | 'abandoned'
@@ -126,6 +128,8 @@ export interface Ticket extends Summary {
   milestoneTitle?: string
   milestoneStories?: { id: number; text: string; done: boolean }[]
   objectiveTitle?: string
+  /** The tickets a consolidation reads. */
+  sources?: Summary[]
 }
 
 export const statusOrder: Status[] = ['new', 'todo', 'in_progress', 'to_test', 'done', 'abandoned']
@@ -144,7 +148,7 @@ export const feedbackNames: Record<FeedbackKind, string> = { info: 'Info', bug: 
 export const priorityNames: Record<Priority, string> = { low: 'Low', normal: 'Normal', high: 'High', critical: 'Critical' }
 export const sizeNames: Record<Size, string> = { s: 'S', m: 'M', l: 'L', xl: 'XL' }
 export const complexityNames: Record<Complexity, string> = { low: 'Low complexity', medium: 'Medium complexity', high: 'High complexity' }
-export const roleNames: Record<ChatRole, string> = { briefing: 'Briefing', plan: 'Plan', dev: 'Development', correction: 'Correction', resolve: 'Conflicts' }
+export const roleNames: Record<ChatRole, string> = { briefing: 'Briefing', plan: 'Plan', dev: 'Development', correction: 'Correction', resolve: 'Conflicts', consolidation: 'Consolidation' }
 
 /** A record whose values are translated when read (reactive in views). */
 function translated<K extends string>(names: Record<K, string>): Record<K, string> {

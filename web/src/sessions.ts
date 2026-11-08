@@ -15,6 +15,7 @@ const firstMessage: Record<ChatRole, (tk: Ticket, f?: Feedback) => string> = {
       ? t('Handle this test feedback of ticket #{id} “{title}”:\n\n{text}', { id: k.id, title: k.title, text: f.text })
       : t('Handle the open test feedback of ticket #{id} “{title}”.', { id: k.id, title: k.title }),
   resolve: (k) => t('Resolve the git conflicts of the branch of ticket #{id}.', { id: k.id }),
+  consolidation: (k) => t('Do the consolidation of ticket #{id}: move the durable lessons of its sources into the instructions of the project.', { id: k.id }),
 }
 
 /** The conversation handling a feedback is recorded on it. */

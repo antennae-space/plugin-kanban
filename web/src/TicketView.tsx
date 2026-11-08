@@ -6,7 +6,7 @@ import { createEffect, createMemo, createResource, createSignal, For, type JSX, 
 import { AgentStats } from './AgentStats'
 import {
   addAttachment, addNote, eventText, attachmentBlob, deleteAttachment, deleteNote, deleteTicket, ensureBoard, feedbackLabels, feedbackOp, getTicket, goalOp,
-  moveTicket, priorityLabels, sizeNames, statusLabels, ticketVersion, updateTicket,
+  moveTicket, openTicket, priorityLabels, sizeNames, statusLabels, ticketVersion, updateTicket,
   complexityLabels, complexityNames, MAX_DESCRIPTION, MAX_NOTE, type Complexity, type FeedbackKind, type Goal, type Priority, type Size, type Status, type Ticket,
 } from './state'
 import { abandonTicket, changeStatus, ChatLink, PullRequest, recommended, routed, ticketActions, TicketChats, TicketGit, type ActionButton } from './actions'
@@ -109,6 +109,8 @@ function TicketBody(props: { tk: Ticket; apply: Apply; paneId: string; tabId: st
       case 'planChats':
         return <TicketChats tk={tk()} roles={['plan']} title={t('Plan conversations')} folded={folded(p)} />
       case 'plan':
+        // A consolidation has no plan: its role is its plan, its sources what it reads.
+        if (tk().kind === 'consolidation') return <Sources tk={tk()} folded={folded(p)} />
         return (
           <Section title={t('Implementation plan')} folded={folded(p)}>
             <EditableMarkdown value={tk().plan} empty={t('No plan yet.')} onSave={(v) => props.apply(updateTicket(tk().id, { plan: v }))} testid="ticket-plan" />
@@ -124,7 +126,7 @@ function TicketBody(props: { tk: Ticket; apply: Apply; paneId: string; tabId: st
         return (
           <>
             <TicketAgentSession tk={tk()} />
-            <TicketChats tk={tk()} roles={['dev', 'resolve']} title={t('Development conversations')} folded={folded(p)} />
+            <TicketChats tk={tk()} roles={['dev', 'consolidation', 'resolve']} title={t('Development conversations')} folded={folded(p)} />
           </>
         )
       case 'test':
@@ -324,13 +326,34 @@ const filled: Record<Part, (tk: Ticket) => boolean> = {
   briefing: (tk) => chats(tk, 'briefing'),
   notes: (tk) => tk.notes.some((n) => n.kind === 'note'),
   planChats: (tk) => chats(tk, 'plan'),
-  plan: (tk) => !!tk.plan.trim(),
+  plan: (tk) => !!tk.plan.trim() || !!tk.sources?.length,
   goals: (tk) => tk.goalList.length > 0,
-  devChats: (tk) => chats(tk, 'dev', 'resolve'),
+  devChats: (tk) => chats(tk, 'dev', 'consolidation', 'resolve'),
   test: (tk) => !!tk.testSummary.trim(),
   git: (tk) => !!(tk.branch || tk.snapshot),
   feedback: (tk) => tk.feedbackList.length > 0 || chats(tk, 'correction'),
   pr: (tk) => !!tk.pr,
+}
+
+/** The tickets a consolidation reads (docs/design/consolidation.md). */
+function Sources(props: { tk: Ticket; folded: boolean }) {
+  return (
+    <Section title={`${t('Sources')} · ${props.tk.sources?.length ?? 0}`} folded={props.folded}>
+      <p class="muted small">{t('The tickets this consolidation reads: their lessons go into the instructions of the project, one commit each.')}</p>
+      <For each={props.tk.sources ?? []}>
+        {(s) => (
+          <div class="tk-row" data-testid="ticket-source">
+            <span class={`kb-dot st-${s.status}`} />
+            <button class="link ellipsis small" onClick={() => openTicket(s.id)}>
+              #{s.id} {s.title}
+            </button>
+            <span class="grow" />
+            <span class="muted small">{statusLabels[s.status]}</span>
+          </div>
+        )}
+      </For>
+    </Section>
+  )
 }
 
 /** Characters used out of the maximum of a text. */

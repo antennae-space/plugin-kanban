@@ -79,7 +79,8 @@ var (
 
 // Next orders the tickets that can start now (To do, no blocker; Blockers filled): those of
 // the first open objective first (objectives in their order, as Objectives lists them), then
-// the next step of a lineage in progress, then by priority, smaller size, age.
+// the next step of a lineage in progress, then by priority, smaller size, age. A consolidation
+// is never offered: it starts when the user creates it.
 func Next(list []Summary, objectives []ObjectiveSummary) []Summary {
 	rank := map[int64]int{}
 	for i, o := range objectives {
@@ -100,7 +101,7 @@ func Next(list []Summary, objectives []ObjectiveSummary) []Summary {
 	}
 	var out []Summary
 	for _, t := range list {
-		if t.Status == Todo && len(t.Blockers) == 0 {
+		if t.Status == Todo && len(t.Blockers) == 0 && t.Kind != KindConsolidation {
 			out = append(out, t)
 		}
 	}

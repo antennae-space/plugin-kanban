@@ -107,6 +107,8 @@ type (
 	ChatTime struct {
 		Parent      string
 		Ms, ThinkMs int64
+		// Chars: the length of its messages (0 from an IDE before 1.29.0).
+		Chars int64
 	}
 	TicketBrief struct {
 		ID, Parent, Feedback int64
