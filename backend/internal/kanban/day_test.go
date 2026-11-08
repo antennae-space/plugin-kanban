@@ -44,6 +44,7 @@ func TestNext(t *testing.T) {
 		{ID: 7, Status: Todo, Priority: "normal", Created: 7},         // no size: after the sized ones
 		{ID: 8, Status: ToTest},
 		{ID: 10, Status: InProgress, FeedbackOpen: 2},
+		{ID: 11, Status: Todo, Priority: "critical", Kind: KindConsolidation}, // started when created, never offered
 	}
 	var ids []int64
 	for _, t := range Next(list, nil) {

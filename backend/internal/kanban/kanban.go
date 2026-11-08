@@ -314,6 +314,14 @@ CREATE TABLE objective_notes (
   chat_id TEXT NOT NULL DEFAULT '',
   created INTEGER NOT NULL DEFAULT 0
 );`,
+	// 10: consolidations (#235): a ticket of kind consolidation reads its sources, the
+	// tickets whose lessons it moves into the instructions of the project.
+	`ALTER TABLE tickets ADD COLUMN kind TEXT NOT NULL DEFAULT 'ticket';
+CREATE TABLE consolidation_sources (
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  source_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  PRIMARY KEY (ticket_id, source_id)
+);`,
 }
 
 func migrate(db *sql.DB) error {

@@ -71,10 +71,12 @@ export function ticketActions(tk: Ticket, ctx: Ctx): ActionButton[] {
     { label: t('Review'), title: t('A review of the work: its findings become test feedback'), testid: 'ticket-review' },
     { complexity: tk.complexity, claude: (x) => runClaude(tk, 'review', undefined, x.claude), levels: ['high', 'medium'] },
   )
+  // The session of a consolidation does the consolidation of its sources (docs/design/consolidation.md).
+  const consolidation = tk.kind === 'consolidation'
   const dev: Route = {
     complexity: tk.complexity,
-    ai: (x) => void startWorkSession(tk, 'dev', undefined, false, undefined, x.effort),
-    claude: (x) => runClaude(tk, 'dev', undefined, x.claude),
+    ai: (x) => void startWorkSession(tk, consolidation ? 'consolidation' : 'dev', undefined, false, undefined, x.effort),
+    claude: (x) => runClaude(tk, consolidation ? 'consolidate' : 'dev', undefined, x.claude),
   }
   // Every open feedback at once: the hardest of them.
   const open = tk.feedbackList.filter((f) => !f.done)
@@ -134,7 +136,7 @@ export function ticketActions(tk: Ticket, ctx: Ctx): ActionButton[] {
       ]
     case 'in_progress': {
       // Starting the development opens no conversation: the first session is the main action.
-      const developing = tk.chatList.some((c) => c.role === 'dev')
+      const developing = tk.chatList.some((c) => c.role === 'dev' || c.role === 'consolidation')
       return [
         review,
         ...(developing
@@ -235,7 +237,7 @@ export async function moveTo(tk: Ticket, to: Status, apply: Apply) {
 
 /** Opens a conversation of a ticket: development ones with the worktree of the ticket shown. */
 async function openChatOf(tk: Ticket, chatId: string, role: ChatRole) {
-  const inWorktree = role === 'dev' || role === 'correction' || role === 'resolve'
+  const inWorktree = role === 'dev' || role === 'correction' || role === 'resolve' || role === 'consolidation'
   if (inWorktree && tk.worktree && !inWorktreeOf(tk)) {
     try {
       await showWorktree((await worktreeProject(tk.id)).project)

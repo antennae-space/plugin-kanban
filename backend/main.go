@@ -41,6 +41,7 @@ func main() {
 	srv = s
 	s.registerKanban()
 	s.registerKanbanGit()
+	s.registerKanbanConsolidation()
 	s.registerKanbanAgent()
 	s.registerAssistantTools()
 	s.registerMilestones()

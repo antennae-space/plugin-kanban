@@ -5,14 +5,14 @@ import type { Ticket } from './state'
 import type { ClaudeModel } from './route'
 import { capability, request, root } from './plugin'
 
-type Role = 'brief' | 'plan' | 'dev' | 'fix' | 'review'
+type Role = 'brief' | 'plan' | 'dev' | 'fix' | 'review' | 'consolidate'
 
-const opus: Record<Role, boolean> = { brief: true, plan: true, dev: false, fix: false, review: true }
+const opus: Record<Role, boolean> = { brief: true, plan: true, dev: false, fix: false, review: true, consolidate: true }
 
 /** Runs Claude Code on a ticket in a terminal: in its worktree for development; a fix may
  * name one feedback; model: the one of the complexity (else Opus for the roles that ask for it). */
 export function runClaude(tk: Ticket, role: Role, feedback?: number, model?: ClaudeModel) {
-  const cwd = (role === 'dev' || role === 'fix' || role === 'review') && tk.worktree ? tk.worktree : root()
+  const cwd = (role === 'dev' || role === 'fix' || role === 'review' || role === 'consolidate') && tk.worktree ? tk.worktree : root()
   const m = model ?? (opus[role] ? 'opus' : undefined)
   const args = [...(m ? ['--model', m] : []), `/mcp__web-ide__${role} ${tk.id}${feedback ? ` ${feedback}` : ''}`]
   // WEBIDE_CLAUDE (environment of the pod) names another command: the fake one of the tests.

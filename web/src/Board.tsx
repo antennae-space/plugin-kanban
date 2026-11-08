@@ -9,6 +9,7 @@ import {
 import { blockerText } from './Lineage'
 import { Roadmap } from './Roadmap'
 import { Milestones } from './Milestones'
+import { Consolidate } from './Consolidate'
 import { milestoneMatch, type MilestoneFilter } from './milestones'
 import { objectiveMatch, type ObjectiveFilter } from './objectives'
 import './kanban.css'
@@ -21,6 +22,7 @@ export function Board() {
   const [query, setQuery] = createSignal('')
   const [showClosed, setShowClosed] = createSignal(false)
   const [settingsOpen, setSettingsOpen] = createSignal(false)
+  const [consolidateOpen, setConsolidateOpen] = createSignal(false)
   const view = boardView
   const choose = setBoardView
   const seen = createMemo<Partial<Record<string, true>>>((was) => ({ ...was, [view()]: true }), {})
@@ -40,6 +42,9 @@ export function Board() {
       <div class="kb-toolbar">
         <button class="btn primary small" onClick={() => setNewTicketOpen(true)} data-testid="kanban-new">
           <Icon name="plus" size={13} /> {t('New ticket')}
+        </button>
+        <button class="btn small" onClick={() => setConsolidateOpen(true)} title={t('Move the durable lessons of the tickets just processed into the instructions of the project')} data-testid="kanban-consolidate">
+          <Icon name="history" size={13} /> {t('Consolidate')}
         </button>
         <input class="input small kb-search" placeholder={t('Filter (title or #number)')} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <div class="kb-views" role="group" aria-label={t('View')}>
@@ -120,6 +125,9 @@ export function Board() {
       <Show when={settingsOpen()}>
         <KanbanSettings onClose={() => setSettingsOpen(false)} />
       </Show>
+      <Show when={consolidateOpen()}>
+        <Consolidate onClose={() => setConsolidateOpen(false)} />
+      </Show>
       {/* Each view mounted when first shown, then kept: back to it, its scroll and its state are there. */}
       <Show when={seen().roadmap}>
         <div class="kb-view" classList={{ off: view() !== 'roadmap' }}>
@@ -178,6 +186,11 @@ export function Card(props: { tk: Summary; compact?: boolean; closed?: boolean }
         <Show when={props.closed}>
           <span class={`kb-status kb-tag st-${tk().status}`} data-testid="card-status">
             {statusLabels[tk().status]}
+          </span>
+        </Show>
+        <Show when={tk().kind === 'consolidation'}>
+          <span class="kb-badge kb-consolidation" title={t('Consolidation: the lessons of its sources moved into the instructions')} data-testid="card-consolidation">
+            <Icon name="history" size={10} /> {t('Consolidation')}
           </span>
         </Show>
         <Show when={tk().parent}>

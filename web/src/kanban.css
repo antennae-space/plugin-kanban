@@ -152,6 +152,12 @@ input.tk-title { padding: 2px 6px; }
 .kb-badge { display: inline-flex; align-items: center; gap: 3px; font-family: var(--font-code); font-size: 12px; color: var(--fg-muted); white-space: nowrap; }
 .kb-badge.blocked { color: var(--warn); }
 .kb-badge.kb-milestone, .kb-badge.kb-objective { color: var(--accent); font-family: inherit; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.kb-badge.kb-consolidation { color: var(--accent); font-family: inherit; }
+.kb-consolidate .tk-row { gap: 6px; }
+.kb-consolidate h4 { margin: 8px 0 2px; font-size: 12px; }
+.kb-cons-state { font-size: 12px; color: var(--fg-muted); }
+.kb-cons-state.s-merged { color: var(--ok, var(--accent)); }
+.kb-cons-state.s-rolled_back, .kb-cons-state.s-rejected { color: var(--warn); }
 .tk-lineage { display: flex; flex-direction: column; gap: 6px; }
 .tk-lineage .link { padding: 0; text-align: left; }
 .tk-blockers { display: flex; align-items: flex-start; gap: 6px; padding: 4px 8px; border-radius: 6px; background: color-mix(in srgb, var(--warn) 12%, transparent); }

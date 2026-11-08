@@ -32,20 +32,23 @@ func (k gctx) exists(p string) bool {
 	return statPath(p)
 }
 
-func (s *K) registerKanbanGit() {
-	h := func(f func(ctx context.Context, c *client, k gctx, p json.RawMessage) (any, error)) handler {
-		return func(ctx context.Context, c *client, p json.RawMessage) (any, error) {
-			root, err := s.kanbanProject(c.project)
-			if err != nil {
-				return nil, err
-			}
-			rt, err := c.runtime()
-			if err != nil {
-				return nil, err
-			}
-			return s.withTimes(rt, root.ID)(f(ctx, c, gctx{loc: kanbanLoc(root), root: root, rt: rt, git: kb.Git{Run: runner{}, Root: root.Path, Exists: exists()}}, p))
+// gitHandler is a handler that needs the git of the project of the window.
+func (s *K) gitHandler(f func(ctx context.Context, c *client, k gctx, p json.RawMessage) (any, error)) handler {
+	return func(ctx context.Context, c *client, p json.RawMessage) (any, error) {
+		root, err := s.kanbanProject(c.project)
+		if err != nil {
+			return nil, err
 		}
+		rt, err := c.runtime()
+		if err != nil {
+			return nil, err
+		}
+		return s.withTimes(rt, root.ID)(f(ctx, c, gctx{loc: kanbanLoc(root), root: root, rt: rt, git: kb.Git{Run: runner{}, Root: root.Path, Exists: exists()}}, p))
 	}
+}
+
+func (s *K) registerKanbanGit() {
+	h := s.gitHandler
 	exists := func(k gctx, p string) bool { return k.exists(p) }
 	type idArg struct {
 		ID    int64  `json:"id"`

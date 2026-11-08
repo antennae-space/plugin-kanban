@@ -112,8 +112,11 @@ type Summary struct {
 	Milestone int64 `json:"milestone,omitempty"`
 	// Objective: the one of the ticket (0: none), apart from its milestone; a step has the
 	// one of its root.
-	Objective int64   `json:"objective,omitempty"`
-	StepDone  bool    `json:"stepDone,omitempty"`
+	Objective int64 `json:"objective,omitempty"`
+	StepDone  bool  `json:"stepDone,omitempty"`
+	// Kind: ticket, or consolidation (#235: its session moves the lessons of its sources
+	// into the instructions of the project).
+	Kind      string  `json:"kind"`
 	DependsOn []int64 `json:"dependsOn"`
 	// Blockers keep a ticket from starting (filled by the server for the tickets that may
 	// start: it needs git).
@@ -147,6 +150,8 @@ type Ticket struct {
 	MilestoneTitle   string  `json:"milestoneTitle,omitempty"`
 	MilestoneStories []Story `json:"milestoneStories,omitempty"`
 	ObjectiveTitle   string  `json:"objectiveTitle,omitempty"`
+	// Sources: the tickets a consolidation reads.
+	Sources []Summary `json:"sources,omitempty"`
 }
 
 var ErrNotFound = i18n.New("ticket not found")
@@ -156,12 +161,12 @@ const summaryCols = `t.id, t.title, t.priority, t.status, t.branch, t.worktree, 
   (SELECT COUNT(*) FROM goals g WHERE g.ticket_id = t.id),
   (SELECT COUNT(*) FROM chats c WHERE c.ticket_id = t.id),
   (SELECT COUNT(*) FROM feedback f WHERE f.ticket_id = t.id AND f.done = 0),
-  t.parent_id, t.pos, t.step_done, t.size, t.complexity, t.milestone_id, t.objective_id`
+  t.parent_id, t.pos, t.step_done, t.size, t.complexity, t.milestone_id, t.objective_id, t.kind`
 
 func scanSummary(row interface{ Scan(...any) error }, s *Summary) error {
 	s.DependsOn = []int64{}
 	return row.Scan(&s.ID, &s.Title, &s.Priority, &s.Status, &s.Branch, &s.Worktree, &s.Created, &s.Updated, &s.Closed, &s.GoalsDone, &s.Goals, &s.Chats, &s.FeedbackOpen,
-		&s.Parent, &s.Pos, &s.StepDone, &s.Size, &s.Complexity, &s.Milestone, &s.Objective)
+		&s.Parent, &s.Pos, &s.StepDone, &s.Size, &s.Complexity, &s.Milestone, &s.Objective, &s.Kind)
 }
 
 // summaries reads tickets with their dependencies (where: an SQL condition on t).
@@ -276,7 +281,7 @@ func get(db *sql.DB, id int64) (*Ticket, error) {
 	var snap string
 	row := db.QueryRow(`SELECT `+summaryCols+`, t.description, t.plan, t.test_summary, t.pr, t.base, t.setup, t.setup_log, t.snapshot FROM tickets t WHERE t.id = ?`, id)
 	err := row.Scan(&t.ID, &t.Title, &t.Priority, &t.Status, &t.Branch, &t.Worktree, &t.Created, &t.Updated, &t.Closed, &t.GoalsDone, &t.Goals, &t.Chats, &t.FeedbackOpen,
-		&t.Parent, &t.Pos, &t.StepDone, &t.Size, &t.Complexity, &t.Milestone, &t.Objective,
+		&t.Parent, &t.Pos, &t.StepDone, &t.Size, &t.Complexity, &t.Milestone, &t.Objective, &t.Kind,
 		&t.Description, &t.Plan, &t.TestSummary, &t.PR, &t.Base, &t.Setup, &t.SetupLog, &snap)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -286,6 +291,11 @@ func get(db *sql.DB, id int64) (*Ticket, error) {
 	}
 	if t.Children, err = summaries(db, `WHERE t.parent_id = ? ORDER BY t.pos, t.id`, id); err != nil {
 		return nil, err
+	}
+	if t.Kind == KindConsolidation {
+		if t.Sources, err = summaries(db, `JOIN consolidation_sources c ON c.source_id = t.id WHERE c.ticket_id = ? ORDER BY t.id`, id); err != nil {
+			return nil, err
+		}
 	}
 	if t.Milestone != 0 {
 		_ = db.QueryRow(`SELECT title FROM milestones WHERE id = ?`, t.Milestone).Scan(&t.MilestoneTitle)
