@@ -485,7 +485,7 @@ func (s *K) mcpTools() []plugins.MCPTool {
 				if err != nil {
 					return "", err
 				}
-				t, child, err := s.startTicket(ctx, k, id, a.Base, kb.ByClaude, false)
+				t, child, err := s.startTicket(ctx, k, id, startOptions{base: a.Base, by: kb.ByClaude})
 				var ce *plugins.CodedError
 				if errors.As(err, &ce) && ce.Code == "blocked" {
 					if bl, e := s.ticketBlockers(ctx, k, id); e == nil && len(bl) > 0 {
@@ -506,7 +506,44 @@ func (s *K) mcpTools() []plugins.MCPTool {
 					t.ID, kb.StatusNames[t.Status], t.Branch, t.Base, t.Worktree, sc.ProjectURL(child), t.Worktree, t.Worktree, t.ID, setup), nil
 			}),
 		},
+		{
+			Name:        "kanban_prepare_worktree",
+			Description: "Supervisor only. Starts a planned ticket and creates or reuses its local worktree, using the Kanban base and lineage rules. Returns JSON with ticket, state, branch, cwd and project. Checks dependencies and skips saved setup commands. Starts no conversation or agent.",
+			Props:       map[string]any{"id": map[string]any{"type": "integer", "minimum": 1, "description": "Planned ticket number"}},
+			Required:    []string{"id"},
+			Run:         s.prepareTicketWorktree,
+		},
 	}
+}
+
+func (s *K) prepareTicketWorktree(ctx context.Context, ms plugins.MCPScope, raw json.RawMessage) (string, error) {
+	a, err := bind[struct{ ID int64 }](raw)
+	if err != nil {
+		return "", err
+	}
+	if a.ID <= 0 {
+		return "", fmt.Errorf("id must be a positive ticket number")
+	}
+	sc := Scope{MCPScope: ms, Loc: kanbanLoc(ms.Root)}
+	if sc.Root.Type != "local" {
+		return "", fmt.Errorf("worktree preparation requires a local project")
+	}
+	k, err := s.mcpGit(sc)
+	if err != nil {
+		return "", err
+	}
+	t, child, err := s.startTicket(ctx, k, a.ID, startOptions{by: kb.ByClaude, prepare: true})
+	if err != nil {
+		return "", err
+	}
+	out, err := json.Marshal(struct {
+		Ticket  int64  `json:"ticket"`
+		State   string `json:"state"`
+		Branch  string `json:"branch"`
+		Cwd     string `json:"cwd"`
+		Project string `json:"project"`
+	}{t.ID, t.Status, t.Branch, t.Worktree, child})
+	return string(out), err
 }
 
 // closeMerged closes a ticket To test for Claude Code, as Done of the IDE does, once its

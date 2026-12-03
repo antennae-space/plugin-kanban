@@ -3,8 +3,11 @@ package kanban
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -110,16 +113,54 @@ func (g Git) Fetch(ctx context.Context) error {
 
 // AddWorktree creates the worktree of a ticket, with a new branch from base unless the
 // branch already exists (a reopened ticket).
-func (g Git) AddWorktree(ctx context.Context, dir, branch, base string) error {
-	if g.verify(ctx, g.Root, "refs/heads/"+branch) {
-		_, err := g.git(ctx, g.Root, "worktree", "add", dir, branch)
+func (g Git) AddWorktree(ctx context.Context, dir, branch, base string, reuseBranch bool) error {
+	if reuseBranch && g.verify(ctx, g.Root, "refs/heads/"+branch) {
+		_, err := g.git(ctx, g.Root, "worktree", "add", "--", dir, branch)
 		return err
 	}
 	if !g.verify(ctx, g.Root, base) {
 		return i18n.Errorf("base not found: %s", base)
 	}
-	_, err := g.git(ctx, g.Root, "worktree", "add", "--no-track", "-b", branch, dir, base)
+	_, err := g.git(ctx, g.Root, "worktree", "add", "--no-track", "-b", branch, "--", dir, base)
 	return err
+}
+
+// CheckWorktree checks the repository's registration and the checkout at dir.
+func (g Git) CheckWorktree(ctx context.Context, dir, branch string) error {
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	list, err := g.git(ctx, g.Root, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return err
+	}
+	for _, entry := range strings.Split(list, "\x00\x00") {
+		fields := strings.Split(entry, "\x00")
+		if fields[0] != "worktree "+canonical || !slices.Contains(fields, "branch refs/heads/"+branch) {
+			continue
+		}
+		top, err := g.git(ctx, dir, "rev-parse", "--show-toplevel")
+		if err != nil {
+			return err
+		}
+		here, err := g.git(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			return err
+		}
+		main, err := g.git(ctx, g.Root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			return err
+		}
+		head, err := g.git(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSuffix(top, "\n") == canonical && here == main && strings.TrimSpace(head) == "refs/heads/"+branch {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s is not a worktree of this repository on branch %s", dir, branch)
 }
 
 func (g Git) RemoveWorktree(ctx context.Context, dir string) error {

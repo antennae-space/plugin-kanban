@@ -107,6 +107,7 @@
       "kanban_milestone",
       "kanban_move",
       "kanban_objective",
+      "kanban_prepare_worktree",
       "kanban_set_plan",
       "kanban_start",
       "kanban_update"
@@ -436,6 +437,19 @@
         },
         "required": [
           "action"
+        ]
+      },
+      "kanban_prepare_worktree": {
+        "description": "Supervisor only. Starts a planned ticket and creates or reuses its local worktree, using the Kanban base and lineage rules. Returns JSON with ticket, state, branch, cwd and project. Checks dependencies and skips saved setup commands. Starts no conversation or agent.",
+        "properties": {
+          "id": {
+            "description": "Planned ticket number",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
         ]
       },
       "kanban_set_plan": {

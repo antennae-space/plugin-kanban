@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -61,7 +63,7 @@ func (s *K) registerKanbanGit() {
 		if err != nil {
 			return nil, err
 		}
-		t, child, err := s.startTicket(ctx, k, a.ID, a.Base, kb.ByUser, a.Force)
+		t, child, err := s.startTicket(ctx, k, a.ID, startOptions{base: a.Base, by: kb.ByUser, force: a.Force})
 		if err != nil {
 			return nil, err
 		}
@@ -86,7 +88,7 @@ func (s *K) registerKanbanGit() {
 				return nil, err
 			}
 		}
-		child, err := s.putChild(t.ID, "#"+itoa(t.ID)+" "+t.Title, t.Worktree)
+		child, err := s.putChild(t.ID, "#"+itoa(t.ID)+" "+t.Title, t.Worktree, false)
 		if err != nil {
 			return nil, err
 		}
@@ -551,16 +553,29 @@ func (s *K) removeWorktree(ctx context.Context, rt *Runtime, loc kb.Location, ro
 	return nil
 }
 
-// startTicket starts the development of a ticket (Start development, or Claude Code
-// through the MCP endpoint): branch and worktree created from the base, setup commands,
-// ticket In progress, worktree registered as a child project.
-func (s *K) startTicket(ctx context.Context, k gctx, id int64, base0, by string, force bool) (*kb.Ticket, string, error) {
+type startOptions struct {
+	base, by string
+	force    bool
+	prepare  bool
+}
+
+// startTicket is the start path for the IDE and MCP. A Supervisor prepares the
+// worktree without running the saved setup commands.
+func (s *K) startTicket(ctx context.Context, k gctx, id int64, opt startOptions) (*kb.Ticket, string, error) {
+	unlock, err := lockTicketStart(ctx, k.loc.Project)
+	if err != nil {
+		return nil, "", err
+	}
+	defer unlock()
 	t, err := s.Kanban.Get(k.loc, id)
 	if err != nil {
 		return nil, "", err
 	}
 	if t.Status == kb.Done || t.Status == kb.Abandoned || t.Status == kb.New {
 		return nil, "", i18n.New("the ticket must be “To do”, “In progress” or “To test”")
+	}
+	if opt.prepare && strings.TrimSpace(t.Plan) == "" {
+		return nil, "", fmt.Errorf("ticket #%d has no plan", id)
 	}
 	// The worktree of a development is the Git plugin's capability: the plugin requires it, so
 	// it is on whenever the Kanban is.
@@ -571,7 +586,7 @@ func (s *K) startTicket(ctx context.Context, k gctx, id int64, base0, by string,
 		if err != nil {
 			return nil, "", err
 		}
-		if len(bl) > 0 && (!force || by != kb.ByUser) {
+		if len(bl) > 0 && (!opt.force || opt.by != kb.ByUser) {
 			return nil, "", blockedError(bl)
 		}
 		forced = bl
@@ -579,13 +594,21 @@ func (s *K) startTicket(ctx context.Context, k gctx, id int64, base0, by string,
 	// The worktree of a lineage is the one of its root.
 	owner := t
 	if t.Parent != 0 {
-		if !k.exists(t.Worktree) {
-			if err := s.startChild(ctx, k, t, by); err != nil {
-				return nil, "", err
-			}
-		}
 		if owner, err = s.Kanban.Get(k.loc, t.Parent); err != nil {
 			return nil, "", err
+		}
+		if opt.prepare {
+			if _, err := existingTicketWorktree(ctx, k, owner); err != nil {
+				return nil, "", err
+			}
+			if t.Worktree != "" && (t.Worktree != owner.Worktree || t.Branch != owner.Branch) {
+				return nil, "", fmt.Errorf("ticket #%d does not reference its lineage worktree", id)
+			}
+		}
+		if !k.exists(t.Worktree) {
+			if err := s.startChild(ctx, k, t, opt.by); err != nil {
+				return nil, "", err
+			}
 		}
 	} else if !k.exists(t.Worktree) {
 		if !k.git.IsRepo(ctx) {
@@ -594,27 +617,44 @@ func (s *K) startTicket(ctx context.Context, k gctx, id int64, base0, by string,
 		if !k.git.HasCommit(ctx) {
 			return nil, "", &plugins.CodedError{Code: "not_git", Err: i18n.New("the repository has no commit yet: cannot create the branch of the ticket")}
 		}
-		if err := s.ignoreWorktrees(k.root, k.rt); err != nil {
-			return nil, "", err
-		}
-		fetchErr := k.git.Fetch(ctx)
-		meta, _ := s.Kanban.Meta(k.loc)
-		base := firstOf(base0, t.Base, meta["base"])
-		if base == "" {
-			base = k.git.DefaultBase(ctx)
-		}
-		if local, dep := s.localBase(ctx, k, t, base); local != "" {
-			_ = s.Kanban.Event(k.loc, t.ID, by, "Started from {local}: it holds #{dep}, not in {base} yet", kb.Params{"local": local, "dep": dep, "base": base})
-			base = local
-		}
 		branch, dir := k.git.Names(t.ID, t.Title)
 		if t.Branch != "" {
 			branch = t.Branch
 		}
-		if err := k.git.AddWorktree(ctx, dir, branch, base); err != nil {
+		if opt.prepare {
+			if t.Worktree != "" {
+				dir = t.Worktree
+			}
+			dir, err = ticketWorktreePath(k.root.Path, dir, false)
+			if err != nil {
+				return nil, "", err
+			}
+		}
+		if err := s.ignoreWorktrees(k.root, k.rt); err != nil {
 			return nil, "", err
 		}
-		setup, setupErr := s.setupScript(k.rt)
+		var fetchErr error
+		if !opt.prepare {
+			fetchErr = k.git.Fetch(ctx)
+		}
+		meta, _ := s.Kanban.Meta(k.loc)
+		base := firstOf(opt.base, t.Base, meta["base"])
+		if base == "" {
+			base = k.git.DefaultBase(ctx)
+		}
+		initialBase := base
+		local, dep := s.localBase(ctx, k, t, base)
+		if local != "" {
+			base = local
+		}
+		if err := k.git.AddWorktree(ctx, dir, branch, base, !opt.prepare || t.Branch != ""); err != nil {
+			return nil, "", err
+		}
+		var setup string
+		var setupErr error
+		if !opt.prepare {
+			setup, setupErr = s.setupScript(k.rt)
+		}
 		state := ""
 		if setup != "" {
 			state = "running"
@@ -629,24 +669,19 @@ func (s *K) startTicket(ctx context.Context, k gctx, id int64, base0, by string,
 		if err := s.Kanban.SetGit(k.loc, t.ID, git); err != nil {
 			return nil, "", err
 		}
+		if local != "" {
+			_ = s.Kanban.Event(k.loc, t.ID, opt.by, "Started from {local}: it holds #{dep}, not in {base} yet", kb.Params{"local": local, "dep": dep, "base": initialBase})
+		}
 		if fetchErr != nil {
-			_ = s.Kanban.Event(k.loc, t.ID, by, "Worktree created: branch {branch} from {base} (git fetch failed: {error})", kb.Params{"branch": branch, "base": base, "error": fetchErr.Error()})
+			_ = s.Kanban.Event(k.loc, t.ID, opt.by, "Worktree created: branch {branch} from {base} (git fetch failed: {error})", kb.Params{"branch": branch, "base": base, "error": fetchErr.Error()})
 		} else {
-			_ = s.Kanban.Event(k.loc, t.ID, by, "Worktree created: branch {branch} from {base}", kb.Params{"branch": branch, "base": base})
+			_ = s.Kanban.Event(k.loc, t.ID, opt.by, "Worktree created: branch {branch} from {base}", kb.Params{"branch": branch, "base": base})
 		}
 		if setupErr != nil {
-			_ = s.Kanban.Event(k.loc, t.ID, by, "Worktree setup failed: {error}", kb.Params{"error": setupErr.Error()})
+			_ = s.Kanban.Event(k.loc, t.ID, opt.by, "Worktree setup failed: {error}", kb.Params{"error": setupErr.Error()})
 		}
 		if setup != "" {
 			go s.runSetup(k.loc, k.root.ID, t.ID, dir)
-		}
-	}
-	if t.Status == kb.Todo {
-		if len(forced) > 0 {
-			_ = s.Kanban.Event(k.loc, t.ID, by, "Started despite: {blockers}", kb.Params{"blockers": kb.BlockersText(forced)})
-		}
-		if err := s.Kanban.Move(k.loc, t.ID, kb.InProgress, by, ""); err != nil {
-			return nil, "", err
 		}
 	}
 	t, err = s.Kanban.Get(k.loc, id)
@@ -655,12 +690,35 @@ func (s *K) startTicket(ctx context.Context, k gctx, id int64, base0, by string,
 	}
 	if owner.ID == t.ID {
 		owner = t
-	} else if owner, err = s.Kanban.Get(k.loc, owner.ID); err != nil {
-		return nil, "", err
 	}
-	child, err := s.putChild(owner.ID, "#"+itoa(owner.ID)+" "+owner.Title, owner.Worktree)
+	dir := owner.Worktree
+	if opt.prepare {
+		dir, err = existingTicketWorktree(ctx, k, owner)
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	child, err := s.putChild(owner.ID, "#"+itoa(owner.ID)+" "+owner.Title, dir, opt.prepare)
 	if err != nil {
 		return nil, "", err
+	}
+	if t.Status == kb.Todo {
+		if len(forced) > 0 {
+			_ = s.Kanban.Event(k.loc, t.ID, opt.by, "Started despite: {blockers}", kb.Params{"blockers": kb.BlockersText(forced)})
+		}
+		if err := s.Kanban.Move(k.loc, t.ID, kb.InProgress, opt.by, ""); err != nil {
+			return nil, "", err
+		}
+	}
+	t, err = s.Kanban.Get(k.loc, id)
+	if err != nil {
+		return nil, "", err
+	}
+	if opt.prepare {
+		t.Worktree, err = filepath.EvalSymlinks(dir)
+		if err != nil {
+			return nil, "", err
+		}
 	}
 	s.emitKanban(k.root.ID, t.ID, nil)
 	return t, child.ID, nil

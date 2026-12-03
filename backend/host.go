@@ -89,12 +89,15 @@ func exists() func(string) bool {
 }
 
 // putChild registers the worktree of a ticket as a project of the IDE (again if it was).
-func (s *K) putChild(owner int64, title, path string) (*Project, error) {
-	id, err := backend.RegisterWorktree(s.base, owner, title, path)
+func (s *K) putChild(owner int64, title, path string, strict bool) (*Project, error) {
+	var out struct{ Project string }
+	err := backend.Core(s.base, "worktree.register", map[string]any{
+		"owner": owner, "title": title, "path": path, "strict": strict,
+	}, &out)
 	if err != nil {
 		return nil, err
 	}
-	return &Project{ID: id, Title: title, Path: path, Type: s.root().Type}, nil
+	return &Project{ID: out.Project, Title: title, Path: path, Type: s.root().Type}, nil
 }
 
 // Runtime stands for the runtime of a project the built-in Kanban had: the backend runs in its
